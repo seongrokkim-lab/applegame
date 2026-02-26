@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>사과 게임 (Fruit Box)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            margin: 0 auto;
+            background-color: #fff9f0;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+            cursor: crosshair;
+            touch-action: none;
+        }
+        .status-panel {
+            background: rgba(255, 255, 255, 0.9);
+            backdrop-filter: blur(5px);
+        }
+    </style>
+</head>
+<body class="bg-amber-50 flex flex-col items-center justify-center min-h-screen p-2 font-sans">
+
+    <div class="text-center mb-4 w-full max-w-2xl">
+        <h1 class="text-3xl font-bold text-red-600 mb-2">사과 게임</h1>
+        <div class="flex justify-between items-center bg-white p-3 rounded-xl shadow-sm border-2 border-red-100 px-6">
+            <div class="flex flex-col items-start">
+                <span class="text-xs text-gray-500 uppercase font-bold">Score</span>
+                <span id="score" class="text-2xl font-black text-gray-800">0</span>
+            </div>
+            <div id="current-sum-display" class="hidden flex flex-col items-center bg-red-50 px-4 py-1 rounded-lg border border-red-200">
+                <span class="text-xs text-red-400 font-bold uppercase">Current Sum</span>
+                <span id="current-sum" class="text-2xl font-black text-red-600">0</span>
+            </div>
+            <div class="flex flex-col items-end">
+                <span class="text-xs text-gray-500 uppercase font-bold">Time Left</span>
+                <span id="timer" class="text-2xl font-black text-red-500">120</span>
+            </div>
+        </div>
+    </div>
+
+    <div id="canvas-container" class="relative w-full max-w-4xl flex justify-center">
+        <canvas id="gameCanvas"></canvas>
+        
+        <!-- Game Over Modal -->
+        <div id="gameOverModal" class="hidden absolute inset-0 bg-black/70 flex items-center justify-center rounded-xl z-20">
+            <div class="bg-white p-8 rounded-3xl text-center shadow-2xl transform scale-110">
+                <h2 class="text-3xl font-black text-gray-800 mb-2">GAME OVER</h2>
+                <p class="text-gray-500 mb-6">최종 점수를 확인하세요!</p>
+                <div class="bg-red-50 py-4 px-8 rounded-2xl mb-8">
+                    <span id="finalScore" class="font-black text-red-600 text-5xl">0</span>
+                    <span class="text-red-400 font-bold ml-1 text-xl">pts</span>
+                </div>
+                <button onclick="resetGame()" class="w-full bg-red-500 hover:bg-red-600 text-white font-black py-4 px-8 rounded-2xl transition-all shadow-lg active:scale-95">
+                    다시 도전하기
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="mt-6 text-gray-500 text-sm max-w-md text-center bg-white/50 p-3 rounded-lg border border-dashed border-gray-300">
+        <p>사과들을 드래그하여 사각형으로 묶으세요!<br>선택한 사과들의 숫자 합이 <strong class="text-red-600">정확히 10</strong>이면 사과가 사라집니다.</p>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const timerElement = document.getElementById('timer');
+        const gameOverModal = document.getElementById('gameOverModal');
+        const finalScoreElement = document.getElementById('finalScore');
+        const currentSumDisplay = document.getElementById('current-sum-display');
+        const currentSumText = document.getElementById('current-sum');
+
+        // Game Configuration
+        const ROWS = 10;
+        const COLS = 17;
+        let appleSize = 0;
+        let apples = [];
+        let score = 0;
+        let timeLeft = 120;
+        let gameActive = true;
+        let timerInterval;
+
+        // Selection State
+        let isDragging = false;
+        let startX, startY, currentX, currentY;
+
+        class Apple {
+            constructor(row, col, value) {
+                this.row = row;
+                this.col = col;
+                this.value = value;
+                this.removed = false;
+                this.isSelected = false;
+            }
+
+            draw() {
+                if (this.removed) return;
+
+                const x = this.col * appleSize + appleSize / 2;
+                const y = this.row * appleSize + appleSize / 2;
+                const r = appleSize * 0.42;
+
+                // Selection Glow
+                if (this.isSelected) {
+                    ctx.beginPath();
+                    ctx.arc(x, y, r + 4, 0, Math.PI * 2);
+                    ctx.fillStyle = 'rgba(255, 100, 100, 0.4)';
+                    ctx.fill();
+                }
+
+                // Apple Body
+                ctx.beginPath();
+                ctx.arc(x, y, r, 0, Math.PI * 2);
+                ctx.fillStyle = '#ff4d4d';
+                ctx.shadowBlur = 5;
+                ctx.shadowColor = 'rgba(0,0,0,0.1)';
+                ctx.fill();
+                ctx.shadowBlur = 0;
+                
+                // Highlight
+                ctx.beginPath();
+                ctx.arc(x - r/3, y - r/3, r/4, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+                ctx.fill();
+
+                // Leaf
+                ctx.beginPath();
+                ctx.ellipse(x + 2, y - r + 2, 4, 8, Math.PI/4, 0, Math.PI * 2);
+                ctx.fillStyle = '#4CAF50';
+                ctx.fill();
+
+                // Value
+                ctx.fillStyle = 'white';
+                ctx.font = `bold ${appleSize * 0.55}px system-ui`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(this.value, x, y + 2);
+            }
+
+            getCenter() {
+                return {
+                    x: this.col * appleSize + appleSize / 2,
+                    y: this.row * appleSize + appleSize / 2
+                };
+            }
+        }
+
+        function initApples() {
+            apples = [];
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    apples.push(new Apple(r, c, Math.floor(Math.random() * 9) + 1));
+                }
+            }
+        }
+
+        function resizeCanvas() {
+            const container = document.getElementById('canvas-container');
+            const windowWidth = window.innerWidth * 0.95;
+            const windowHeight = window.innerHeight * 0.6;
+            
+            // Calculate best fit
+            const scaleWidth = windowWidth / COLS;
+            const scaleHeight = windowHeight / ROWS;
+            appleSize = Math.floor(Math.min(scaleWidth, scaleHeight, 50));
+            
+            canvas.width = appleSize * COLS;
+            canvas.height = appleSize * ROWS;
+            draw();
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw all apples
+            apples.forEach(apple => apple.draw());
+
+            // Draw selection box
+            if (isDragging) {
+                const x = Math.min(startX, currentX);
+                const y = Math.min(startY, currentY);
+                const w = Math.abs(currentX - startX);
+                const h = Math.abs(currentY - startY);
+
+                ctx.strokeStyle = '#ff3333';
+                ctx.lineWidth = 3;
+                ctx.setLineDash([8, 4]);
+                ctx.strokeRect(x, y, w, h);
+                
+                ctx.fillStyle = 'rgba(255, 0, 0, 0.05)';
+                ctx.fillRect(x, y, w, h);
+                ctx.setLineDash([]);
+            }
+        }
+
+        function handleStart(e) {
+            if (!gameActive) return;
+            isDragging = true;
+            const pos = getMousePos(e);
+            startX = pos.x;
+            startY = pos.y;
+            currentX = pos.x;
+            currentY = pos.y;
+            currentSumDisplay.classList.remove('hidden');
+            updateSelection();
+        }
+
+        function handleMove(e) {
+            if (!isDragging || !gameActive) return;
+            const pos = getMousePos(e);
+            currentX = pos.x;
+            currentY = pos.y;
+            updateSelection();
+            draw();
+        }
+
+        function handleEnd() {
+            if (!isDragging || !gameActive) return;
+            isDragging = false;
+            
+            const selected = apples.filter(a => a.isSelected);
+            const sum = selected.reduce((acc, a) => acc + a.value, 0);
+
+            if (sum === 10) {
+                selected.forEach(a => {
+                    a.removed = true;
+                    a.isSelected = false;
+                });
+                score += selected.length;
+                scoreElement.innerText = score;
+            } else {
+                selected.forEach(a => a.isSelected = false);
+            }
+
+            currentSumDisplay.classList.add('hidden');
+            draw();
+        }
+
+        function getMousePos(e) {
+            const rect = canvas.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            
+            // Boundary clamping
+            let x = clientX - rect.left;
+            let y = clientY - rect.top;
+            x = Math.max(0, Math.min(x, canvas.width));
+            y = Math.max(0, Math.min(y, canvas.height));
+            
+            return { x, y };
+        }
+
+        function updateSelection() {
+            const rectX = Math.min(startX, currentX);
+            const rectY = Math.min(startY, currentY);
+            const rectW = Math.abs(currentX - startX);
+            const rectH = Math.abs(currentY - startY);
+            
+            let sum = 0;
+            apples.forEach(apple => {
+                if (apple.removed) {
+                    apple.isSelected = false;
+                    return;
+                }
+                const center = apple.getCenter();
+                const inBox = center.x >= rectX && center.x <= rectX + rectW &&
+                              center.y >= rectY && center.y <= rectY + rectH;
+                
+                apple.isSelected = inBox;
+                if (inBox) sum += apple.value;
+            });
+
+            currentSumText.innerText = sum;
+            if (sum === 10) {
+                currentSumDisplay.classList.replace('bg-red-50', 'bg-green-100');
+                currentSumText.classList.replace('text-red-600', 'text-green-600');
+            } else {
+                currentSumDisplay.classList.replace('bg-green-100', 'bg-red-50');
+                currentSumText.classList.replace('text-green-600', 'text-red-600');
+            }
+        }
+
+        function updateTimer() {
+            if (!gameActive) return;
+            timeLeft--;
+            timerElement.innerText = timeLeft;
+            if (timeLeft <= 0) {
+                endGame();
+            }
+        }
+
+        function endGame() {
+            gameActive = false;
+            clearInterval(timerInterval);
+            finalScoreElement.innerText = score;
+            gameOverModal.classList.remove('hidden');
+        }
+
+        function resetGame() {
+            score = 0;
+            timeLeft = 120;
+            gameActive = true;
+            scoreElement.innerText = '0';
+            timerElement.innerText = '120';
+            gameOverModal.classList.add('hidden');
+            initApples();
+            clearInterval(timerInterval);
+            timerInterval = setInterval(updateTimer, 1000);
+            draw();
+        }
+
+        // Event Listeners
+        canvas.addEventListener('mousedown', handleStart);
+        window.addEventListener('mousemove', handleMove);
+        window.addEventListener('mouseup', handleEnd);
+
+        canvas.addEventListener('touchstart', (e) => { 
+            e.preventDefault(); 
+            handleStart(e); 
+        }, {passive: false});
+        
+        window.addEventListener('touchmove', (e) => { 
+            if (isDragging) handleMove(e); 
+        }, {passive: false});
+        
+        window.addEventListener('touchend', handleEnd);
+
+        window.addEventListener('resize', resizeCanvas);
+
+        // Initialization
+        window.onload = () => {
+            initApples();
+            resizeCanvas();
+            timerInterval = setInterval(updateTimer, 1000);
+        };
+    </script>
+</body>
+</html>
